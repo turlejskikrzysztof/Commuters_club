@@ -1,0 +1,1214 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Commuters Club – Wspólne dojazdy do pracy</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Google Fonts: Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <!-- Leaflet CSS & JS (Mapa) -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+    <!-- Font Awesome Icons -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <!-- Firebase SDK (compat) -->
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f1f5f9;
+        }
+        /* Stylizacja mapy Leaflet */
+        #map {
+            height: 360px;
+            width: 100%;
+            z-index: 1;
+            border-radius: 1rem;
+        }
+        @media (min-width: 1024px) {
+            #map {
+                height: 540px;
+            }
+        }
+        .leaflet-popup-content-wrapper {
+            border-radius: 0.75rem;
+            box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.15);
+            padding: 2px;
+        }
+        .leaflet-popup-content {
+            margin: 10px 12px;
+            font-family: 'Inter', sans-serif;
+        }
+        /* Płynne przewijanie i chowanie paska */
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+        /* Animacja modala i toastów */
+        @keyframes slideUp {
+            from { opacity: 0; transform: translateY(16px) scale(0.98); }
+            to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+        .animate-slide-up {
+            animation: slideUp 0.2s ease-out forwards;
+        }
+        .route-badge-dot {
+            width: 10px;
+            height: 10px;
+            border-radius: 9999px;
+            display: inline-block;
+        }
+    </style>
+</head>
+<body class="text-slate-800 antialiased min-h-screen flex flex-col">
+
+    <!-- ==================== NAGŁÓWEK (HEADER) ==================== -->
+    <header class="bg-slate-900 text-white sticky top-0 z-30 shadow-lg border-b border-slate-800">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5">
+            <div class="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+                <!-- Logo i opis -->
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-3 cursor-pointer" onclick="switchTab('passenger')">
+                        <div class="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center shadow-md shadow-blue-500/30">
+                            <i class="fa-solid fa-route text-white text-lg"></i>
+                        </div>
+                        <div>
+                            <h1 class="text-xl font-extrabold tracking-tight leading-none flex items-center gap-2">
+                                Commuters Club
+                                <span class="text-[10px] font-semibold uppercase tracking-wider bg-blue-500/20 text-blue-300 border border-blue-400/30 px-2 py-0.5 rounded-full">Beta</span>
+                            </h1>
+                            <p class="text-xs text-slate-400 mt-0.5">Wspólne dojazdy do pracy • Okolice Kamieńska i Bełchatowa</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Przełącznik widoków (Pasażer / Kierowca / Moje) -->
+                <nav class="flex bg-slate-800/90 p-1 rounded-xl border border-slate-700/80 overflow-x-auto no-scrollbar">
+                    <button id="tab-passenger" onclick="switchTab('passenger')"
+                        class="flex-1 md:flex-none whitespace-nowrap px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center justify-center gap-2 bg-blue-600 text-white shadow-sm">
+                        <i class="fa-solid fa-magnifying-glass"></i>
+                        <span>Szukam przejazdu</span>
+                    </button>
+                    <button id="tab-driver" onclick="switchTab('driver')"
+                        class="flex-1 md:flex-none whitespace-nowrap px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center justify-center gap-2 text-slate-300 hover:text-white hover:bg-slate-700/60">
+                        <i class="fa-solid fa-car-side"></i>
+                        <span>Oferuję przejazd</span>
+                    </button>
+                    <button id="tab-my-rides" onclick="switchTab('my-rides')"
+                        class="flex-1 md:flex-none whitespace-nowrap px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center justify-center gap-2 text-slate-300 hover:text-white hover:bg-slate-700/60 relative">
+                        <i class="fa-solid fa-ticket"></i>
+                        <span>Moje przejazdy</span>
+                        <span id="my-rides-badge" class="hidden ml-1 bg-emerald-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full leading-none">0</span>
+                    </button>
+                </nav>
+
+                <!-- Przycisk logowania telefonem -->
+                <div class="flex items-center justify-end gap-2">
+                    <button id="auth-btn" onclick="openAuthModal()"
+                        class="whitespace-nowrap px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold shadow-sm transition flex items-center gap-2">
+                        <i class="fa-solid fa-phone"></i>
+                        <span>Zaloguj telefonem</span>
+                    </button>
+                    <div id="user-badge" class="hidden items-center gap-2 bg-slate-800 border border-slate-700 px-3 py-1.5 rounded-xl">
+                        <div class="w-7 h-7 rounded-full bg-emerald-500 text-white flex items-center justify-center text-xs font-bold" id="user-avatar">U</div>
+                        <div class="text-left leading-tight">
+                            <div id="user-display-name" class="text-xs font-bold text-white">Użytkownik</div>
+                            <div id="user-display-phone" class="text-[10px] text-slate-400">+48 ...</div>
+                        </div>
+                        <button onclick="logoutUser()" title="Wyloguj" class="ml-1 text-slate-400 hover:text-red-400 transition p-1">
+                            <i class="fa-solid fa-right-from-bracket text-xs"></i>
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </header>
+
+    <!-- ==================== GŁÓWNA ZAWARTOŚĆ ==================== -->
+    <main class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-6">
+
+        <!-- WIDOK 1: SZUKAM PRZEJAZDU (PASAŻER) -->
+        <section id="view-passenger" class="space-y-5">
+
+            <!-- Pasek filtrów -->
+            <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5">
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                    <!-- Data -->
+                    <div>
+                        <label for="filter-date" class="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1.5">
+                            <i class="fa-regular fa-calendar text-blue-600 mr-1"></i> Data przejazdu
+                        </label>
+                        <select id="filter-date" onchange="applyFilters()"
+                            class="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition">
+                            <option value="2026-12-27" selected>Jutro – 27 gru 2026</option>
+                            <option value="2026-12-28">Poniedziałek – 28 gru 2026</option>
+                            <option value="2026-12-29">Wtorek – 29 gru 2026</option>
+                            <option value="all">Wszystkie daty</option>
+                        </select>
+                    </div>
+                    <!-- Miejscowość odbioru -->
+                    <div>
+                        <label for="filter-pickup" class="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1.5">
+                            <i class="fa-solid fa-location-dot text-emerald-600 mr-1"></i> Miejscowość odbioru
+                        </label>
+                        <select id="filter-pickup" onchange="applyFilters()"
+                            class="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition">
+                            <option value="all">Wszystkie miejscowości</option>
+                            <option value="Kamieńsk" selected>Kamieńsk</option>
+                            <option value="Radomsko">Radomsko</option>
+                            <option value="Gomunice">Gomunice</option>
+                            <option value="Dobryszyce">Dobryszyce</option>
+                            <option value="Łękińsko">Łękińsko</option>
+                            <option value="Kleszczów">Kleszczów</option>
+                            <option value="Gorzkowice">Gorzkowice</option>
+                        </select>
+                    </div>
+                    <!-- Cel podróży -->
+                    <div>
+                        <label for="filter-destination" class="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1.5">
+                            <i class="fa-solid fa-flag-checkered text-indigo-600 mr-1"></i> Cel (Miejsce pracy)
+                        </label>
+                        <select id="filter-destination" onchange="applyFilters()"
+                            class="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition">
+                            <option value="all" selected>Wszystkie cele</option>
+                            <option value="Kopalnia / KWB Bełchatów">Kopalnia / KWB Bełchatów</option>
+                            <option value="KWB Bełchatów – Pole Szczerców">KWB Bełchatów – Pole Szczerców</option>
+                            <option value="Elektrownia Bełchatów">Elektrownia Bełchatów</option>
+                            <option value="Bełchatów (Centrum)">Bełchatów (Centrum)</option>
+                            <option value="Strefa Przemysłowa Kleszczów">Strefa Przemysłowa Kleszczów</option>
+                        </select>
+                    </div>
+                    <!-- Zmiana -->
+                    <div>
+                        <label for="filter-shift" class="block text-xs font-semibold text-slate-500 uppercase tracking-wider mb-1.5">
+                            <i class="fa-regular fa-clock text-amber-600 mr-1"></i> Zmiana robocza
+                        </label>
+                        <select id="filter-shift" onchange="applyFilters()"
+                            class="w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm font-medium text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 transition">
+                            <option value="all" selected>Wszystkie zmiany</option>
+                            <option value="Ranna">Ranna (od ok. 6:00)</option>
+                            <option value="Popołudniowa">Popołudniowa (od ok. 14:00)</option>
+                            <option value="Nocna">Nocna (od ok. 22:00)</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                    <span id="results-count" class="font-medium text-slate-700">Znaleziono przejazdów: 0</span>
+                    <button onclick="resetFilters()" class="text-blue-600 hover:text-blue-800 font-semibold flex items-center gap-1 transition">
+                        <i class="fa-solid fa-rotate-left"></i> Pokaż wszystkie dostępne przejazdy
+                    </button>
+                </div>
+            </div>
+
+            <!-- Siatka: Lista przejazdów + Mapa -->
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+
+                <!-- Kolumna lewa: Lista kart (7/12 na desktopie) -->
+                <div class="lg:col-span-6 xl:col-span-5 space-y-3.5 order-2 lg:order-1" id="rides-list-container">
+                    <!-- Karty przejazdów wstawiane przez JS -->
+                </div>
+
+                <!-- Kolumna prawa: Mapa interaktywna (5/12 na desktopie) -->
+                <div class="lg:col-span-6 xl:col-span-7 order-1 lg:order-2 lg:sticky lg:top-24">
+                    <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-3 sm:p-4">
+                        <div class="flex flex-wrap items-center justify-between gap-2 mb-3 px-1">
+                            <div>
+                                <h2 class="text-sm font-bold text-slate-800 flex items-center gap-2">
+                                    <i class="fa-solid fa-map-location-dot text-blue-600"></i>
+                                    Mapa tras i punktów odbioru
+                                </h2>
+                                <p class="text-xs text-slate-500">Kliknij trasę lub punkt, aby zobaczyć szczegóły kierowcy</p>
+                            </div>
+                            <button onclick="centerMapOnArea()" class="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold px-3 py-1.5 rounded-lg transition flex items-center gap-1.5">
+                                <i class="fa-solid fa-crosshairs"></i> Wycentruj
+                            </button>
+                        </div>
+                        <div id="map" class="border border-slate-200"></div>
+                        <div class="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 px-1 text-[11px] font-medium text-slate-600">
+                            <span class="flex items-center gap-1.5"><span class="route-badge-dot bg-blue-600"></span> Zmiana ranna</span>
+                            <span class="flex items-center gap-1.5"><span class="route-badge-dot bg-amber-500"></span> Zmiana popołudniowa</span>
+                            <span class="flex items-center gap-1.5"><span class="route-badge-dot bg-purple-600"></span> Zmiana nocna</span>
+                            <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-white shadow inline-block"></span> Punkt odbioru</span>
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+        </section>
+
+        <!-- WIDOK 2: OFERUJĘ PRZEJAZD (KIEROWCA) -->
+        <section id="view-driver" class="hidden max-w-3xl mx-auto">
+            <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+                <div class="bg-gradient-to-r from-slate-900 to-blue-900 px-6 py-5 text-white">
+                    <h2 class="text-xl font-bold flex items-center gap-2.5">
+                        <i class="fa-solid fa-car-side text-blue-400"></i>
+                        Dodaj swój przejazd do pracy
+                    </h2>
+                    <p class="text-sm text-slate-300 mt-1">
+                        Podziel się wolnym miejscem w aucie, obniż koszty paliwa i pomóż kolegom z trasy. Przejazd od razu pojawi się na liście i na mapie.
+                    </p>
+                </div>
+
+                <form id="add-ride-form" onsubmit="handleAddRide(event)" class="p-6 space-y-5">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <!-- Imię kierowcy -->
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">Twoje imię *</label>
+                            <input type="text" id="driver-name" required placeholder="np. Piotr K."
+                                class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none">
+                        </div>
+                        <!-- Model auta -->
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">Model i kolor auta *</label>
+                            <input type="text" id="driver-car" required placeholder="np. VW Passat (srebrny)"
+                                class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none">
+                        </div>
+                    </div>
+
+                    <!-- Trasa -->
+                    <div class="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-4">
+                        <h3 class="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5">
+                            <i class="fa-solid fa-route text-blue-600"></i> Trasa przejazdu
+                        </h3>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div>
+                                <label class="block text-xs font-semibold text-slate-600 mb-1">Skąd wyjeżdżasz? *</label>
+                                <select id="driver-start" required
+                                    class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+                                    <option value="Radomsko">Radomsko</option>
+                                    <option value="Kamieńsk">Kamieńsk</option>
+                                    <option value="Gomunice">Gomunice</option>
+                                    <option value="Gorzkowice">Gorzkowice</option>
+                                    <option value="Dobryszyce">Dobryszyce</option>
+                                    <option value="Łękińsko">Łękińsko</option>
+                                    <option value="Kleszczów">Kleszczów</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-semibold text-slate-600 mb-1">Dokąd jedziesz? (Cel) *</label>
+                                <select id="driver-destination" required
+                                    class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+                                    <option value="Kopalnia / KWB Bełchatów">Kopalnia / KWB Bełchatów</option>
+                                    <option value="KWB Bełchatów – Pole Szczerców">KWB Bełchatów – Pole Szczerców</option>
+                                    <option value="Elektrownia Bełchatów">Elektrownia Bełchatów</option>
+                                    <option value="Bełchatów (Centrum)">Bełchatów (Centrum)</option>
+                                    <option value="Strefa Przemysłowa Kleszczów">Strefa Przemysłowa Kleszczów</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-600 mb-1">Przez jakie miejscowości przejeżdżasz? (oddziel przecinkiem)</label>
+                            <input type="text" id="driver-waypoints" placeholder="np. Kamieńsk, Łękińsko"
+                                class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+                            <p class="text-[11px] text-slate-500 mt-1">Obsługiwane na mapie: Radomsko, Gomunice, Dobryszyce, Kamieńsk, Gorzkowice, Łękińsko, Kleszczów.</p>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                        <!-- Data -->
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">Data *</label>
+                            <select id="driver-date" required
+                                class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+                                <option value="2026-12-27">Jutro – 27 gru 2026</option>
+                                <option value="2026-12-28">Pon – 28 gru 2026</option>
+                                <option value="2026-12-29">Wt – 29 gru 2026</option>
+                            </select>
+                        </div>
+                        <!-- Godzina odjazdu -->
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">Godzina odjazdu *</label>
+                            <input type="time" id="driver-time" value="05:00" required
+                                class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+                        </div>
+                        <!-- Zmiana -->
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">Zmiana *</label>
+                            <select id="driver-shift" required
+                                class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+                                <option value="Ranna">Ranna</option>
+                                <option value="Popołudniowa">Popołudniowa</option>
+                                <option value="Nocna">Nocna</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <!-- Liczba wolnych miejsc -->
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">Liczba wolnych miejsc *</label>
+                            <input type="number" id="driver-seats" min="1" max="6" value="3" required
+                                class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+                        </div>
+                        <!-- Koszt paliwa -->
+                        <div>
+                            <label class="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">Zrzutka na paliwo (zł / os.) *</label>
+                            <input type="number" id="driver-price" min="0" max="100" value="10" required
+                                class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+                        </div>
+                    </div>
+
+                    <!-- Dodatkowe uwagi -->
+                    <div>
+                        <label class="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">Uwagi dla pasażerów (opcjonalnie)</label>
+                        <textarea id="driver-notes" rows="2" placeholder="np. Odbiór z przystanku przy rynku w Kamieńsku. Nie palimy w aucie."
+                            class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none resize-none"></textarea>
+                    </div>
+
+                    <div class="pt-2 flex flex-col sm:flex-row gap-3 justify-end">
+                        <button type="button" onclick="switchTab('passenger')"
+                            class="px-5 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-semibold text-sm hover:bg-slate-50 transition">
+                            Anuluj
+                        </button>
+                        <button type="submit"
+                            class="px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm shadow-md shadow-blue-500/20 transition flex items-center justify-center gap-2">
+                            <i class="fa-solid fa-plus-circle"></i> Opublikuj przejazd
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </section>
+
+        <!-- WIDOK 3: MOJE PRZEJAZDY I ZGŁOSZENIA -->
+        <section id="view-my-rides" class="hidden max-w-4xl mx-auto space-y-6">
+            <div>
+                <h2 class="text-xl font-bold text-slate-900 flex items-center gap-2">
+                    <i class="fa-solid fa-ticket text-blue-600"></i>
+                    Moje zgłoszenia i przejazdy
+                </h2>
+                <p class="text-sm text-slate-500 mt-0.5">Tutaj sprawdzisz status zgłoszeń jako pasażer oraz listę dodanych przez Ciebie tras jako kierowca.</p>
+            </div>
+
+            <!-- Zgłoszenia pasażera -->
+            <div class="space-y-3">
+                <h3 class="text-sm font-bold text-slate-700 uppercase tracking-wider flex items-center gap-2">
+                    <i class="fa-solid fa-user-check text-emerald-600"></i> Moje zgłoszenia (jako pasażer)
+                </h3>
+                <div id="my-bookings-container" class="space-y-3">
+                    <!-- Dynamiczna zawartość -->
+                </div>
+            </div>
+
+            <!-- Dodane przejazdy kierowcy -->
+            <div class="space-y-3 pt-4 border-t border-slate-200">
+                <h3 class="text-sm font-bold text-slate-700 uppercase tracking-wider flex items-center gap-2">
+                    <i class="fa-solid fa-car text-indigo-600"></i> Przejazdy, które oferuję (jako kierowca)
+                </h3>
+                <div id="my-offered-container" class="space-y-3">
+                    <!-- Dynamiczna zawartość -->
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- ==================== MODAL ZGŁOSZENIA CHĘCI DOJAZDU ==================== -->
+    <div id="booking-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
+        <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full overflow-hidden animate-slide-up">
+            <div class="bg-slate-900 px-5 py-4 text-white flex items-center justify-between">
+                <h3 class="font-bold text-base flex items-center gap-2">
+                    <i class="fa-solid fa-hand-pointer text-blue-400"></i>
+                    Zgłoś chęć dojazdu
+                </h3>
+                <button onclick="closeBookingModal()" class="text-slate-400 hover:text-white transition p-1">
+                    <i class="fa-solid fa-xmark text-lg"></i>
+                </button>
+            </div>
+
+            <form id="booking-form" onsubmit="confirmBooking(event)" class="p-5 space-y-4">
+                <input type="hidden" id="modal-ride-id">
+                
+                <!-- Podsumowanie wybranego przejazdu -->
+                <div id="modal-ride-summary" class="bg-blue-50 border border-blue-100 rounded-xl p-3.5 text-sm">
+                    <!-- Wypełniane dynamicznie -->
+                </div>
+
+                <!-- Wybór przystanku -->
+                <div>
+                    <label for="modal-pickup-stop" class="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                        Wybierz miejscowość / przystanek odbioru *
+                    </label>
+                    <select id="modal-pickup-stop" required
+                        class="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2.5 text-sm font-medium focus:ring-2 focus:ring-blue-500 outline-none">
+                    </select>
+                </div>
+
+                <!-- Imię pasażera -->
+                <div>
+                    <label for="modal-passenger-name" class="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                        Twoje imię (dla kierowcy) *
+                    </label>
+                    <input type="text" id="modal-passenger-name" required value="Michał"
+                        class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+                </div>
+
+                <!-- Wiadomość do kierowcy -->
+                <div>
+                    <label for="modal-message" class="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">
+                        Krótka wiadomość (opcjonalnie)
+                    </label>
+                    <textarea id="modal-message" rows="2" placeholder="np. Będę czekał na przystanku koło kościoła 5 minut wcześniej."
+                        class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-blue-500 outline-none resize-none"></textarea>
+                </div>
+
+                <div class="flex gap-2.5 pt-1">
+                    <button type="button" onclick="closeBookingModal()"
+                        class="flex-1 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-semibold text-sm hover:bg-slate-50 transition">
+                        Anuluj
+                    </button>
+                    <button type="submit"
+                        class="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm shadow-md shadow-blue-500/25 transition">
+                        Wyślij zgłoszenie
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ==================== MODAL LOGOWANIA TELEFONEM ==================== -->
+    <div id="auth-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
+        <div class="bg-white rounded-2xl shadow-2xl max-w-sm w-full overflow-hidden animate-slide-up">
+            <div class="bg-slate-900 px-5 py-4 text-white flex items-center justify-between">
+                <h3 class="font-bold text-base flex items-center gap-2">
+                    <i class="fa-solid fa-mobile-screen-button text-emerald-400"></i>
+                    Logowanie numerem telefonu
+                </h3>
+                <button onclick="closeAuthModal()" class="text-slate-400 hover:text-white transition p-1">
+                    <i class="fa-solid fa-xmark text-lg"></i>
+                </button>
+            </div>
+
+            <!-- Krok 1: Numer telefonu i imię -->
+            <form id="auth-step-1" onsubmit="requestSmsCode(event)" class="p-5 space-y-4">
+                <p class="text-xs text-slate-500 leading-relaxed">
+                    Podaj swój numer telefonu, aby otrzymywać zgłoszenia od pasażerów i kontaktować się z kierowcami.
+                </p>
+                <div>
+                    <label for="auth-name" class="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">Twoje imię *</label>
+                    <input type="text" id="auth-name" required placeholder="np. Michał"
+                        class="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-emerald-500 outline-none">
+                </div>
+                <div>
+                    <label for="auth-phone" class="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">Numer telefonu *</label>
+                    <div class="flex">
+                        <span class="inline-flex items-center px-3 rounded-l-xl border border-r-0 border-slate-300 bg-slate-100 text-slate-600 text-sm font-semibold">+48</span>
+                        <input type="tel" id="auth-phone" required pattern="[0-9\s\-]{9,11}" placeholder="600 123 456"
+                            class="w-full rounded-r-xl border border-slate-300 px-3.5 py-2.5 text-sm focus:ring-2 focus:ring-emerald-500 outline-none">
+                    </div>
+                </div>
+                <button type="submit"
+                    class="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm shadow-md shadow-emerald-500/20 transition flex items-center justify-center gap-2">
+                    <span>Wyślij kod SMS</span>
+                    <i class="fa-solid fa-paper-plane"></i>
+                </button>
+            </form>
+
+            <!-- Krok 2: Weryfikacja kodu SMS -->
+            <form id="auth-step-2" onsubmit="verifySmsCode(event)" class="hidden p-5 space-y-4">
+                <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-xs text-emerald-800">
+                    <i class="fa-solid fa-circle-info mr-1"></i>
+                    Tryb demo: wpisz kod <strong id="demo-sms-code-hint" class="font-mono text-sm">1234</strong> wysłany na numer <strong id="auth-confirm-phone"></strong>.
+                </div>
+                <div>
+                    <label for="auth-sms-code" class="block text-xs font-semibold text-slate-600 uppercase tracking-wider mb-1.5">Kod z SMS (4 cyfry) *</label>
+                    <input type="text" id="auth-sms-code" required maxlength="4" placeholder="1234"
+                        class="w-full text-center tracking-[0.5em] font-mono text-lg font-bold rounded-xl border border-slate-300 px-3.5 py-2.5 focus:ring-2 focus:ring-emerald-500 outline-none">
+                </div>
+                <div class="flex gap-2">
+                    <button type="button" onclick="backToAuthStep1()"
+                        class="flex-1 py-2.5 rounded-xl border border-slate-300 text-slate-700 font-semibold text-xs hover:bg-slate-50 transition">
+                        Zmień numer
+                    </button>
+                    <button type="submit"
+                        class="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm shadow-md transition">
+                        Potwierdź i zaloguj
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- ==================== POWIADOMIENIE TOAST ==================== -->
+    <div id="toast-container" class="fixed bottom-5 right-5 z-50 flex flex-col gap-2 max-w-xs w-full pointer-events-none"></div>
+
+    <!-- ==================== STOPKA ==================== -->
+    <footer class="bg-white border-t border-slate-200 mt-auto py-4">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
+            <p>© 2026 <strong>Commuters Club</strong> – Demonstracyjna aplikacja do wspólnych dojazdów do pracy.</p>
+            <button onclick="resetDemoData()" class="text-slate-400 hover:text-red-600 transition underline">
+                Przywróć dane początkowe (resetuj localStorage)
+            </button>
+        </div>
+    </footer>
+
+    <!-- ==================== LOGIKA APLIKACJI (JAVASCRIPT) ==================== -->
+    <script>
+        // ==================== KONFIGURACJA FIREBASE (CHMURA) ====================
+        const firebaseConfig = {
+            apiKey: "AIzaSyAax2L0UO6PcPpKKMRo7FkKN7gk_gMM0q0",
+            authDomain: "commuters-club-7df92.firebaseapp.com",
+            projectId: "commuters-club-7df92",
+            storageBucket: "commuters-club-7df92.firebasestorage.app",
+            messagingSenderId: "882771016207",
+            appId: "1:882771016207:web:e2ee516226e5afaa3ac17a",
+            measurementId: "G-MZ5SW5N14G"
+        };
+
+        let db = null;
+        try {
+            if (typeof firebase !== "undefined") {
+                firebase.initializeApp(firebaseConfig);
+                db = firebase.firestore();
+            }
+        } catch (err) {
+            console.error("Błąd inicjalizacji Firebase:", err);
+        }
+
+        // Współrzędne miejscowości w okolicach Kamieńska / Bełchatowa
+        const CITY_COORDS = {
+            "Radomsko": [51.0669, 19.4447],
+            "Dobryszyce": [51.1489, 19.4067],
+            "Gomunice": [51.1783, 19.4931],
+            "Gorzkowice": [51.2019, 19.5919],
+            "Kamieńsk": [51.2056, 19.4964],
+            "Łękińsko": [51.2392, 19.3422],
+            "Kleszczów": [51.2194, 19.3056],
+            "Kopalnia / KWB Bełchatów": [51.2695, 19.3186],
+            "KWB Bełchatów – Pole Szczerców": [51.2755, 19.1636],
+            "Elektrownia Bełchatów": [51.2650, 19.3270],
+            "Bełchatów (Centrum)": [51.3688, 19.3567],
+            "Strefa Przemysłowa Kleszczów": [51.2335, 19.2950]
+        };
+
+        const DATE_LABELS = {
+            "2026-12-27": "Jutro (27 gru)",
+            "2026-12-28": "Pon (28 gru)",
+            "2026-12-29": "Wt (29 gru)"
+        };
+
+        const SHIFT_COLORS = {
+            "Ranna": { hex: "#2563eb", badge: "bg-blue-100 text-blue-700 border-blue-200" },
+            "Popołudniowa": { hex: "#d97706", badge: "bg-amber-100 text-amber-800 border-amber-200" },
+            "Nocna": { hex: "#7c3aed", badge: "bg-purple-100 text-purple-700 border-purple-200" }
+        };
+
+        // Przykładowe dane początkowe (usunięte – aplikacja startuje z pustą listą)
+        const INITIAL_RIDES = [];
+
+        // Stan aplikacji
+        let rides = [];
+        let bookings = [];
+        let currentUser = null;
+        let pendingAuth = { name: "", phone: "", code: "1234" };
+        let map = null;
+        let mapLayersGroup = null;
+
+        // Klucze localStorage
+        const STORAGE_RIDES_KEY = "commuters_club_rides_v1";
+        const STORAGE_BOOKINGS_KEY = "commuters_club_bookings_v1";
+        const STORAGE_USER_KEY = "commuters_club_user_v1";
+
+        // ==================== INICJALIZACJA ====================
+        document.addEventListener("DOMContentLoaded", () => {
+            loadState();
+            updateAuthUI();
+            initMap();
+            applyFilters();
+            updateMyRidesBadge();
+            initRealtimeSync();
+        });
+
+        function loadState() {
+            try {
+                const savedRides = localStorage.getItem(STORAGE_RIDES_KEY);
+                const savedBookings = localStorage.getItem(STORAGE_BOOKINGS_KEY);
+                const savedUser = localStorage.getItem(STORAGE_USER_KEY);
+                rides = savedRides ? JSON.parse(savedRides) : [...INITIAL_RIDES];
+                bookings = savedBookings ? JSON.parse(savedBookings) : [];
+                currentUser = savedUser ? JSON.parse(savedUser) : null;
+            } catch (e) {
+                rides = [...INITIAL_RIDES];
+                bookings = [];
+                currentUser = null;
+            }
+        }
+
+        function saveState() {
+            try {
+                localStorage.setItem(STORAGE_RIDES_KEY, JSON.stringify(rides));
+                localStorage.setItem(STORAGE_BOOKINGS_KEY, JSON.stringify(bookings));
+                if (currentUser) {
+                    localStorage.setItem(STORAGE_USER_KEY, JSON.stringify(currentUser));
+                } else {
+                    localStorage.removeItem(STORAGE_USER_KEY);
+                }
+            } catch (e) {
+                console.error("Błąd zapisu localStorage:", e);
+            }
+            updateMyRidesBadge();
+        }
+
+        function resetDemoData() {
+            localStorage.removeItem(STORAGE_RIDES_KEY);
+            localStorage.removeItem(STORAGE_BOOKINGS_KEY);
+            rides = [...INITIAL_RIDES];
+            bookings = [];
+            applyFilters();
+            renderMyRides();
+            updateMyRidesBadge();
+            showToast("Pamięć przeglądarki została wyczyszczona.", "info");
+        }
+
+        // ==================== NAWIGACJA (ZAKŁADKI) ====================
+        function switchTab(tab) {
+            const views = {
+                passenger: document.getElementById('view-passenger'),
+                driver: document.getElementById('view-driver'),
+                'my-rides': document.getElementById('view-my-rides')
+            };
+            const tabs = {
+                passenger: document.getElementById('tab-passenger'),
+                driver: document.getElementById('tab-driver'),
+                'my-rides': document.getElementById('tab-my-rides')
+            };
+
+            Object.keys(views).forEach(key => {
+                if (key === tab) {
+                    views[key].classList.remove('hidden');
+                    tabs[key].className = "flex-1 md:flex-none whitespace-nowrap px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center justify-center gap-2 bg-blue-600 text-white shadow-sm";
+                } else {
+                    views[key].classList.add('hidden');
+                    tabs[key].className = "flex-1 md:flex-none whitespace-nowrap px-3.5 py-2 rounded-lg text-xs sm:text-sm font-semibold transition-all flex items-center justify-center gap-2 text-slate-300 hover:text-white hover:bg-slate-700/60";
+                }
+            });
+
+            if (tab === 'passenger' && map) {
+                setTimeout(() => map.invalidateSize(), 100);
+            }
+            if (tab === 'my-rides') {
+                renderMyRides();
+            }
+            if (tab === 'driver' && currentUser) {
+                const nameInput = document.getElementById('driver-name');
+                if (nameInput && !nameInput.value) nameInput.value = currentUser.name;
+            }
+        }
+
+        // ==================== LOGOWANIE TELEFONEM ====================
+        function openAuthModal() {
+            document.getElementById('auth-step-1').classList.remove('hidden');
+            document.getElementById('auth-step-2').classList.add('hidden');
+            const modal = document.getElementById('auth-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closeAuthModal() {
+            const modal = document.getElementById('auth-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function requestSmsCode(event) {
+            event.preventDefault();
+            const name = document.getElementById('auth-name').value.trim();
+            const phoneRaw = document.getElementById('auth-phone').value.trim();
+            const code = String(Math.floor(1000 + Math.random() * 9000));
+
+            pendingAuth = { name, phone: "+48 " + phoneRaw, code };
+
+            document.getElementById('demo-sms-code-hint').textContent = code;
+            document.getElementById('auth-confirm-phone').textContent = pendingAuth.phone;
+            document.getElementById('auth-sms-code').value = '';
+
+            document.getElementById('auth-step-1').classList.add('hidden');
+            document.getElementById('auth-step-2').classList.remove('hidden');
+        }
+
+        function backToAuthStep1() {
+            document.getElementById('auth-step-2').classList.add('hidden');
+            document.getElementById('auth-step-1').classList.remove('hidden');
+        }
+
+        function verifySmsCode(event) {
+            event.preventDefault();
+            const entered = document.getElementById('auth-sms-code').value.trim();
+            if (entered !== pendingAuth.code) {
+                showToast("Nieprawidłowy kod SMS. Sprawdź podpowiedź na ekranie.", "error");
+                return;
+            }
+
+            currentUser = {
+                name: pendingAuth.name,
+                phone: pendingAuth.phone
+            };
+            saveState();
+            updateAuthUI();
+            closeAuthModal();
+            applyFilters();
+            renderMyRides();
+            showToast(`Zalogowano jako ${currentUser.name}!`, "success");
+        }
+
+        function logoutUser() {
+            currentUser = null;
+            saveState();
+            updateAuthUI();
+            applyFilters();
+            renderMyRides();
+            showToast("Wylogowano pomyślnie.", "info");
+        }
+
+        function updateAuthUI() {
+            const authBtn = document.getElementById('auth-btn');
+            const userBadge = document.getElementById('user-badge');
+            if (currentUser) {
+                authBtn.classList.add('hidden');
+                userBadge.classList.remove('hidden');
+                userBadge.classList.add('flex');
+                document.getElementById('user-avatar').textContent = currentUser.name.charAt(0).toUpperCase();
+                document.getElementById('user-display-name').textContent = currentUser.name;
+                document.getElementById('user-display-phone').textContent = currentUser.phone;
+            } else {
+                authBtn.classList.remove('hidden');
+                userBadge.classList.add('hidden');
+                userBadge.classList.remove('flex');
+            }
+        }
+
+        // ==================== MAPA (LEAFLET) ====================
+        function initMap() {
+            const mapEl = document.getElementById('map');
+            if (!mapEl || typeof L === 'undefined') return;
+            map = L.map('map').setView([51.21, 19.38], 11);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '&copy; OpenStreetMap'
+            }).addTo(map);
+            mapLayersGroup = L.layerGroup().addTo(map);
+        }
+
+        function centerMapOnArea() {
+            if (map) map.setView([51.21, 19.38], 11);
+        }
+
+        // ==================== FILTROWANIE I RENDEROWANIE LISTY ====================
+        function resetFilters() {
+            document.getElementById('filter-date').value = 'all';
+            document.getElementById('filter-pickup').value = 'all';
+            document.getElementById('filter-destination').value = 'all';
+            document.getElementById('filter-shift').value = 'all';
+            applyFilters();
+        }
+
+        function applyFilters() {
+            const fDate = document.getElementById('filter-date').value;
+            const fPickup = document.getElementById('filter-pickup').value;
+            const fDest = document.getElementById('filter-destination').value;
+            const fShift = document.getElementById('filter-shift').value;
+
+            const filtered = rides.filter(ride => {
+                if (fDate !== 'all' && ride.date !== fDate) return false;
+                if (fPickup !== 'all' && !ride.route.slice(0, -1).includes(fPickup)) return false;
+                if (fDest !== 'all' && ride.route[ride.route.length - 1] !== fDest) return false;
+                if (fShift !== 'all' && ride.shift !== fShift) return false;
+                return true;
+            });
+
+            document.getElementById('results-count').textContent = `Znaleziono przejazdów: ${filtered.length}`;
+            renderRidesList(filtered);
+            renderMapRoutes(filtered);
+        }
+
+        function renderRidesList(filtered) {
+            const container = document.getElementById('rides-list-container');
+            if (filtered.length === 0) {
+                container.innerHTML = `
+                    <div class="bg-white rounded-2xl border border-dashed border-slate-300 p-8 text-center">
+                        <i class="fa-solid fa-car-side text-3xl text-slate-300 mb-3"></i>
+                        <h3 class="font-bold text-slate-700 text-sm">Brak przejazdów dla wybranych filtrów</h3>
+                        <p class="text-xs text-slate-500 mt-1">Spróbuj zmienić datę lub miejscowość odbioru, albo kliknij „Pokaż wszystkie dostępne przejazdy”.</p>
+                    </div>
+                `;
+                return;
+            }
+
+            container.innerHTML = filtered.map(ride => {
+                const shiftStyle = SHIFT_COLORS[ride.shift] || SHIFT_COLORS["Ranna"];
+                const isMine = currentUser && ride.ownerPhone === currentUser.phone;
+                return `
+                    <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 hover:shadow-md transition space-y-3">
+                        <div class="flex items-start justify-between gap-3">
+                            <div class="flex items-center gap-3">
+                                <div class="w-10 h-10 rounded-full bg-slate-900 text-white font-bold text-sm flex items-center justify-center shrink-0">
+                                    ${ride.driver.charAt(0).toUpperCase()}
+                                </div>
+                                <div>
+                                    <div class="font-bold text-slate-900 text-sm flex items-center gap-2">
+                                        ${ride.driver}
+                                        ${isMine ? '<span class="text-[10px] bg-indigo-100 text-indigo-700 px-2 py-0.5 rounded-full font-semibold">Twój przejazd</span>' : ''}
+                                    </div>
+                                    <div class="text-xs text-slate-500">${ride.car}</div>
+                                </div>
+                            </div>
+                            <span class="text-[11px] font-semibold px-2.5 py-1 rounded-full border ${shiftStyle.badge}">
+                                ${ride.shift}
+                            </span>
+                        </div>
+
+                        <div class="bg-slate-50 rounded-xl p-3 text-xs space-y-1.5 border border-slate-100">
+                            <div class="flex items-center gap-2 font-bold text-slate-800">
+                                <i class="fa-solid fa-location-dot text-emerald-600"></i>
+                                <span>${ride.route.join(' → ')}</span>
+                            </div>
+                            <div class="flex flex-wrap items-center justify-between gap-2 text-slate-600 pt-1">
+                                <span><i class="fa-regular fa-calendar mr-1"></i> ${DATE_LABELS[ride.date] || ride.date}, start <strong>${ride.departureTime}</strong></span>
+                                <span><i class="fa-solid fa-users mr-1"></i> Wolne: <strong>${ride.availableSeats}/${ride.totalSeats}</strong></span>
+                            </div>
+                        </div>
+
+                        ${ride.notes ? `<p class="text-xs text-slate-500 italic px-1">„${ride.notes}”</p>` : ''}
+
+                        <div class="flex items-center justify-between pt-1">
+                            <div>
+                                <span class="text-lg font-extrabold text-slate-900">${ride.price} zł</span>
+                                <span class="text-xs text-slate-500">/ osoba</span>
+                            </div>
+                            ${isMine
+                                ? `<button onclick="switchTab('my-rides')" class="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition">Zarządzaj</button>`
+                                : (ride.availableSeats > 0
+                                    ? `<button onclick="openBookingModal('${ride.id}')" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm transition">Zgłoś chęć dojazdu</button>`
+                                    : `<span class="text-xs font-bold text-red-600">Brak miejsc</span>`)
+                            }
+                        </div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function renderMapRoutes(filtered) {
+            if (!map || !mapLayersGroup) return;
+            mapLayersGroup.clearLayers();
+
+            filtered.forEach(ride => {
+                const coords = ride.route.map(city => CITY_COORDS[city]).filter(Boolean);
+                if (coords.length < 2) return;
+
+                const color = (SHIFT_COLORS[ride.shift] || SHIFT_COLORS["Ranna"]).hex;
+                const poly = L.polyline(coords, { color, weight: 4, opacity: 0.75 }).addTo(mapLayersGroup);
+                poly.bindPopup(`<strong>${ride.driver}</strong><br>${ride.route[0]} → ${ride.route[ride.route.length - 1]}<br>Start: ${ride.departureTime} • ${ride.price} zł`);
+
+                coords.forEach((pt, idx) => {
+                    L.circleMarker(pt, {
+                        radius: idx === 0 || idx === coords.length - 1 ? 6 : 4,
+                        fillColor: idx === coords.length - 1 ? color : '#10b981',
+                        color: '#ffffff',
+                        weight: 2,
+                        fillOpacity: 1
+                    }).addTo(mapLayersGroup).bindPopup(`<strong>${ride.route[idx]}</strong><br>Kierowca: ${ride.driver}`);
+                });
+            });
+        }
+
+        // ==================== MODAL ZGŁOSZENIA ====================
+        function openBookingModal(rideId) {
+            if (!currentUser) {
+                showToast("Zaloguj się numerem telefonu, aby zgłosić dojazd.", "info");
+                openAuthModal();
+                return;
+            }
+            const ride = rides.find(r => r.id === rideId);
+            if (!ride || ride.availableSeats <= 0) return;
+
+            document.getElementById('modal-ride-id').value = rideId;
+            document.getElementById('modal-message').value = '';
+            document.getElementById('modal-passenger-name').value = currentUser.name;
+
+            document.getElementById('modal-ride-summary').innerHTML = `
+                <div class="font-bold text-slate-900">${ride.driver} • ${ride.car}</div>
+                <div class="text-xs text-slate-600 mt-0.5">${ride.route[0]} → ${ride.route[ride.route.length - 1]}</div>
+                <div class="flex items-center justify-between text-xs font-semibold text-blue-700 mt-2 pt-2 border-t border-blue-200/70">
+                    <span>${DATE_LABELS[ride.date] || ride.date}, start ${ride.departureTime}</span>
+                    <span>${ride.price} zł / os.</span>
+                </div>
+            `;
+
+            const select = document.getElementById('modal-pickup-stop');
+            const filterPickup = document.getElementById('filter-pickup').value;
+            select.innerHTML = '';
+
+            ride.route.slice(0, -1).forEach(stop => {
+                const opt = document.createElement('option');
+                opt.value = stop;
+                const est = ride.pickupEstimates?.[stop];
+                opt.textContent = est ? `${stop} (ok. ${est})` : stop;
+                if (stop === filterPickup) opt.selected = true;
+                select.appendChild(opt);
+            });
+
+            const modal = document.getElementById('booking-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+        }
+
+        function closeBookingModal() {
+            const modal = document.getElementById('booking-modal');
+            modal.classList.add('hidden');
+            modal.classList.remove('flex');
+        }
+
+        function confirmBooking(event) {
+            event.preventDefault();
+            const rideId = document.getElementById('modal-ride-id').value;
+            const pickupStop = document.getElementById('modal-pickup-stop').value;
+            const passengerName = document.getElementById('modal-passenger-name').value.trim();
+            const message = document.getElementById('modal-message').value.trim();
+
+            const ride = rides.find(r => r.id === rideId);
+            if (!ride || ride.availableSeats <= 0) return;
+
+            const bookingId = 'book-' + Date.now();
+            const newSeats = ride.availableSeats - 1;
+            const newBooking = {
+                id: bookingId,
+                rideId: ride.id,
+                pickupStop,
+                passengerName,
+                passengerPhone: currentUser ? currentUser.phone : "",
+                message,
+                status: 'Oczekuje na akceptację',
+                createdAt: new Date().toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })
+            };
+
+            ride.availableSeats = newSeats;
+            bookings.push(newBooking);
+
+            if (db) {
+                db.collection("rides").doc(ride.id).update({ availableSeats: newSeats }).catch(console.error);
+                db.collection("bookings").doc(bookingId).set(newBooking).catch(console.error);
+            }
+
+            saveState();
+            closeBookingModal();
+            applyFilters();
+            showToast(`Zgłoszenie wysłane do kierowcy: ${ride.driver}!`, "success");
+        }
+
+        // ==================== DODAWANIE PRZEJAZDU (KIEROWCA) ====================
+        function handleAddRide(event) {
+            event.preventDefault();
+            if (!currentUser) {
+                showToast("Zaloguj się numerem telefonu, aby dodać przejazd.", "info");
+                openAuthModal();
+                return;
+            }
+
+            const driver = document.getElementById('driver-name').value.trim();
+            const car = document.getElementById('driver-car').value.trim();
+            const start = document.getElementById('driver-start').value;
+            const destination = document.getElementById('driver-destination').value;
+            const waypointsRaw = document.getElementById('driver-waypoints').value.trim();
+            const date = document.getElementById('driver-date').value;
+            const time = document.getElementById('driver-time').value;
+            const shift = document.getElementById('driver-shift').value;
+            const seats = parseInt(document.getElementById('driver-seats').value, 10) || 1;
+            const price = parseInt(document.getElementById('driver-price').value, 10) || 0;
+            const notes = document.getElementById('driver-notes').value.trim();
+
+            // Budowanie listy przystanków
+            const waypoints = waypointsRaw
+                ? waypointsRaw.split(',').map(w => w.trim()).filter(Boolean)
+                : [];
+            const route = [start, ...waypoints, destination];
+
+            // Proste szacowanie godzin dla przystanków pośrednich (+10 min każdy)
+            const pickupEstimates = {};
+            const [baseH, baseM] = time.split(':').map(Number);
+            route.slice(0, -1).forEach((stop, i) => {
+                const totalMin = baseH * 60 + baseM + (i * 12);
+                const h = String(Math.floor(totalMin / 60) % 24).padStart(2, '0');
+                const m = String(totalMin % 60).padStart(2, '0');
+                pickupEstimates[stop] = `${h}:${m}`;
+            });
+
+            const rideId = 'ride-' + Date.now();
+            const newRide = {
+                id: rideId,
+                driver,
+                ownerPhone: currentUser.phone,
+                rating: 5.0,
+                car,
+                route,
+                date,
+                departureTime: time,
+                pickupEstimates,
+                shift,
+                totalSeats: seats,
+                availableSeats: seats,
+                price,
+                notes,
+                isUserOffered: true,
+                createdAtMs: Date.now()
+            };
+
+            rides.unshift(newRide);
+            if (db) {
+                db.collection("rides").doc(rideId).set(newRide).catch(console.error);
+            }
+            saveState();
+
+            event.target.reset();
+            document.getElementById('driver-time').value = '05:00';
+            document.getElementById('driver-seats').value = '3';
+            document.getElementById('driver-price').value = '10';
+
+            showToast("Twój przejazd został dodany i jest widoczny na mapie!", "success");
+            resetFilters();
+            switchTab('passenger');
+        }
+
+        // ==================== WIDOK MOJE PRZEJAZDY ====================
+        function updateMyRidesBadge() {
+            const badge = document.getElementById('my-rides-badge');
+            const total = bookings.length;
+            if (total > 0) {
+                badge.textContent = total;
+                badge.classList.remove('hidden');
+            } else {
+                badge.classList.add('hidden');
+            }
+        }
+
+        function renderMyRides() {
+            const bookingsContainer = document.getElementById('my-bookings-container');
+            const offeredContainer = document.getElementById('my-offered-container');
+
+            // Zgłoszenia pasażera
+            if (bookings.length === 0) {
+                bookingsContainer.innerHTML = `
+                    <div class="bg-white rounded-2xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">
+                        Nie masz jeszcze żadnych zgłoszonych przejazdów. Wybierz trasę w zakładce „Szukam przejazdu”.
+                    </div>
+                `;
+            } else {
+                bookingsContainer.innerHTML = bookings.map(b => {
+                    const ride = rides.find(r => r.id === b.rideId);
+                    if (!ride) return '';
+                    return `
+                        <div class="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
+                            <div class="space-y-1">
+                                <div class="flex items-center gap-2 flex-wrap">
+                                    <span class="font-bold text-slate-900">${ride.driver}</span>
+                                    <span class="text-xs bg-amber-100 text-amber-800 font-semibold px-2 py-0.5 rounded-full">
+                                        <i class="fa-regular fa-clock mr-1"></i> ${b.status}
+                                    </span>
+                                </div>
+                                <p class="text-xs text-slate-600">${ride.route[0]} → ${ride.route[ride.route.length - 1]} • ${DATE_LABELS[ride.date] || ride.date}</p>
+                                <p class="text-xs text-slate-700 font-medium">
+                                    <i class="fa-solid fa-location-dot text-emerald-600 mr-1"></i>
+                                    Twój odbiór: <strong>${b.pickupStop}</strong> (~${ride.pickupEstimates?.[b.pickupStop] || ride.departureTime}) • Zrzutka: <strong>${ride.price} zł</strong>
+                                </p>
+                                ${b.message ? `<p class="text-xs text-slate-500 italic">Twoja wiadomość: „${b.message}”</p>` : ''}
+                            </div>
+                            <button onclick="cancelBooking('${b.id}')"
+                                class="px-4 py-2 rounded-xl border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs font-bold transition shrink-0">
+                                <i class="fa-solid fa-xmark mr-1"></i> Anuluj zgłoszenie
+                            </button>
+                        </div>
+                    `;
+                }).join('');
+            }
+
+            // Oferty kierowcy
+            const myOffered = rides.filter(r => currentUser && r.ownerPhone === currentUser.phone);
+            if (myOffered.length === 0) {
+                offeredContainer.innerHTML = `
+                    <div class="bg-white rounded-2xl border border-dashed border-slate-300 p-6 text-center text-sm text-slate-500">
+                        Nie dodałeś jeszcze własnych przejazdów jako kierowca.
+                    </div>
+                `;
+            } else {
+                offeredContainer.innerHTML = myOffered.map(ride => `
+                    <div class="bg-white rounded-2xl border border-slate-200 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-sm">
+                        <div class="space-y-1">
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <span class="font-bold text-slate-900">${ride.route[0]} → ${ride.route[ride.route.length - 1]}</span>
+                                <span class="text-xs bg-indigo-100 text-indigo-700 font-semibold px-2 py-0.5 rounded-full">${ride.shift}</span>
+                            </div>
+                            <p class="text-xs text-slate-600">${DATE_LABELS[ride.date] || ride.date}, start ${ride.departureTime} • ${ride.car}</p>
+                            <p class="text-xs font-semibold text-emerald-700">Wolne miejsca: ${ride.availableSeats} / ${ride.totalSeats} • ${ride.price} zł / os.</p>
+                        </div>
+                        <button onclick="deleteOfferedRide('${ride.id}')"
+                            class="px-4 py-2 rounded-xl border border-slate-300 hover:bg-red-50 hover:border-red-200 hover:text-red-700 text-slate-700 text-xs font-bold transition shrink-0">
+                            <i class="fa-solid fa-trash mr-1"></i> Usuń przejazd
+                        </button>
+                    </div>
+                `).join('');
+            }
+        }
+
+        function cancelBooking(bookingId) {
+            const idx = bookings.findIndex(b => b.id === bookingId);
+            if (idx === -1) return;
+
+            const booking = bookings[idx];
+            const ride = rides.find(r => r.id === booking.rideId);
+            if (ride) {
+                const newSeats = Math.min(ride.totalSeats, ride.availableSeats + 1);
+                ride.availableSeats = newSeats;
+                if (db) {
+                    db.collection("rides").doc(ride.id).update({ availableSeats: newSeats }).catch(console.error);
+                }
+            }
+
+            bookings.splice(idx, 1);
+            if (db) {
+                db.collection("bookings").doc(bookingId).delete().catch(console.error);
+            }
+            saveState();
+            renderMyRides();
+            applyFilters();
+            showToast("Zgłoszenie zostało anulowane. Zwolniono miejsce.", "info");
+        }
+
+        function deleteOfferedRide(rideId) {
+            const relatedBookings = bookings.filter(b => b.rideId === rideId);
+            rides = rides.filter(r => r.id !== rideId);
+            bookings = bookings.filter(b => b.rideId !== rideId);
+            if (db) {
+                db.collection("rides").doc(rideId).delete().catch(console.error);
+                relatedBookings.forEach(b => db.collection("bookings").doc(b.id).delete().catch(console.error));
+            }
+            saveState();
+            renderMyRides();
+            applyFilters();
+            showToast("Twój przejazd został usunięty.", "info");
+        }
+
+        // ==================== POWIADOMIENIA (TOAST) ====================
+        function showToast(message, type = "success") {
+            const container = document.getElementById('toast-container');
+            const toast = document.createElement('div');
+            const bgClass = type === "success" ? "bg-emerald-600" : (type === "error" ? "bg-red-600" : "bg-slate-800");
+            const icon = type === "success" ? "fa-circle-check" : (type === "error" ? "fa-triangle-exclamation" : "fa-circle-info");
+
+            toast.className = `${bgClass} text-white px-4 py-3 rounded-xl shadow-lg text-xs font-semibold flex items-center gap-2.5 animate-slide-up pointer-events-auto`;
+            toast.innerHTML = `<i class="fa-solid ${icon} text-sm"></i><span>${message}</span>`;
+
+            container.appendChild(toast);
+            setTimeout(() => {
+                toast.style.opacity = '0';
+                toast.style.transition = 'opacity 0.3s ease';
+                setTimeout(() => toast.remove(), 300);
+            }, 3200);
+        }
+    </script>
+</body>
+</html>
