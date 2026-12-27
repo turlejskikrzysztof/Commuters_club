@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Commuters Club</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,sans-serif;background:#f1f5f9;color:#0f172a}
+header{background:#0f172a;color:#fff;padding:12px;position:sticky;top:0;z-index:1000}
+main,header div{max-width:680px;margin:auto}main{padding:12px}
+nav{display:flex;gap:6px;margin-top:8px}nav button{flex:1;background:#1e293b}
+input,select,textarea,button{font:inherit;width:100%;padding:10px;margin:4px 0;border-radius:10px;border:1px solid #cbd5e1}
+button{background:#2563eb;color:#fff;border:0;font-weight:600;cursor:pointer}
+button.on{background:#2563eb}button.g{background:#059669}button.r{background:#e11d48}button:disabled{background:#94a3b8}
+.card{background:#fff;border-radius:14px;padding:14px;margin:10px 0;box-shadow:0 1px 4px #0002;overflow-wrap:anywhere}
+#map{height:280px;border-radius:14px}.hide{display:none}small{color:#64748b}a{color:#059669;font-weight:700}
+#toast{position:fixed;bottom:16px;left:16px;right:16px;background:#0f172a;color:#fff;padding:12px;border-radius:10px;z-index:2000}
+</style>
+</head>
+<body>
+<header><div><b>Commuters Club</b> • Kamieńsk / Bełchatów
+<nav><button data-tab="find" class="on">Szukam</button><button data-tab="offer">Oferuję</button><button data-tab="my">Moje</button><button data-tab="me">Profil</button></nav></div></header>
+<main>
+<section id="find">
+  <select id="fFrom"></select><select id="fTo"></select>
+  <select id="fShift"><option value="">Dowolna zmiana</option><option>Ranna</option><option>Popołudniowa</option><option>Nocna</option><option>Inna</option></select>
+  <div id="map"></div><div id="list"></div>
+</section>
+<section id="offer" class="hide"><form id="rideForm" class="card">
+  <label>Skąd<select name="from"></select></label><label>Dokąd<select name="to"></select></label>
+  <input name="via" maxlength="100" placeholder="Przez (opcjonalnie)">
+  <input name="date" type="date" required><input name="time" type="time" value="05:00" required>
+  <select name="shift"><option>Ranna</option><option>Popołudniowa</option><option>Nocna</option><option>Inna</option></select>
+  <input name="car" maxlength="60" placeholder="Auto i kolor" required><input name="plate" maxlength="10" placeholder="Rejestracja (opcjonalnie)">
+  <label>Wolne miejsca<input name="seats" type="number" min="1" max="8" value="3" required></label>
+  <label>Zrzutka (zł/os.)<input name="cost" type="number" min="0" max="100" value="10" required></label>
+  <textarea name="note" maxlength="300" placeholder="Uwagi"></textarea>
+  <button class="g">Zapisz przejazd</button>
+</form></section>
+<section id="my" class="hide"></section>
+<section id="me" class="hide"><form id="meForm" class="card">
+  <p><small>Konto jest anonimowe i przypisane do tej przeglądarki. Po wyczyszczeniu jej danych stracisz dostęp do swoich przejazdów. Twoje imię i telefon trafią do osób, z którymi jedziesz.</small></p>
+  <input name="nick" maxlength="40" placeholder="Imię" required><input name="phone" type="tel" maxlength="20" placeholder="Telefon" required>
+  <button class="g">Zapisz profil</button>
+</form></section>
+</main>
+<div id="toast" class="hide"></div>
+
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getAuth,signInAnonymously,onAuthStateChanged} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {getFirestore,collection,doc,getDoc,setDoc,updateDoc,onSnapshot,query,where,writeBatch} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const app=initializeApp({apiKey:"AIzaSyAax2L0UO6PcPpKKMRo7FkKN7gk_gMM0q0",authDomain:"commuters-club-7df92.firebaseapp.com",projectId:"commuters-club-7df92",appId:"1:882771016207:web:e2ee516226e5afaa3ac17a"});
+const db=getFirestore(app), auth=getAuth(app);
+const CITY={"Kamieńsk":[51.2094,19.4936],"Bełchatów":[51.3688,19.3567],"KWB Bełchatów – Pole Szczerców":[51.2614,19.1678],"Gomunice":[51.1753,19.4717],"Radomsko":[51.0669,19.4447],"Gorzkowice":[51.2136,19.5919],"Rozprza":[51.3008,19.6331],"Piotrków Trybunalski":[51.4052,19.703],"Zelów":[51.4667,19.2167],"Szczerców":[51.3311,19.1156],"Kleszczów":[51.2233,19.2994],"Sulejów":[51.3519,19.8828]};
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const form=$('rideForm'), f=form.elements;
+let uid,me,editId,rides=[],asPass=[],asDriver=[],timer;
+
+function toast(t){$('toast').textContent=t;$('toast').className='';clearTimeout(timer);timer=setTimeout(()=>$('toast').className='hide',4000);}
+const fail=e=>toast('Błąd: '+(e.code||e.message));
+const future=r=>new Date(r.date+'T'+r.time)>new Date();
+const left=r=>Math.max(0,r.seats-(r.taken||0));
+const tel=p=>`<a href="tel:${esc(String(p).replace(/[^\d+]/g,''))}">📞 ${esc(p)}</a>`;
+const STATUS={pending:'⏳ oczekuje',accepted:'✅ zaakceptowane',rejected:'❌ odrzucone',cancelled:'anulowane'};
+
+for(const [el,first] of [[$('fFrom'),'Skąd: wszystkie'],[$('fTo'),'Dokąd: wszystkie'],[f.from],[f.to]]){
+  if(first) el.add(new Option(first,''));
+  Object.keys(CITY).forEach(c=>el.add(new Option(c)));
+}
+f.to.value="KWB Bełchatów – Pole Szczerców";
+
+const map=L.map('map').setView([51.25,19.4],9);
+L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap'}).addTo(map);
+const lines=L.layerGroup().addTo(map);
+
+function tab(t){
+  ['find','offer','my','me'].forEach(x=>$(x).className=x===t?'':'hide');
+  document.querySelectorAll('[data-tab]').forEach(b=>b.className=b.dataset.tab===t?'on':'');
+  if(t==='find') map.invalidateSize();
+}
+function needProfile(){if(me)return false;toast('Najpierw uzupełnij profil.');tab('me');return true;}
+
+function render(){
+  const from=$('fFrom').value,to=$('fTo').value,shift=$('fShift').value;
+  const via=(r,c)=>(r.via||'').toLowerCase().includes(c.toLowerCase());
+  const list=rides.filter(r=>future(r)&&(!from||r.from===from||via(r,from))&&(!to||r.to===to||via(r,to))&&(!shift||r.shift===shift))
+    .sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
+  lines.clearLayers();
+  list.forEach(r=>CITY[r.from]&&CITY[r.to]&&L.polyline([CITY[r.from],CITY[r.to]]).bindPopup(esc(`${r.from} → ${r.to}, ${r.time}`)).addTo(lines));
+  const info=r=>`<b>${esc(r.from)} → ${esc(r.to)}</b><br>${esc(r.date)}, ${esc(r.time)} • ${esc(r.shift)} • ${esc(r.cost)} zł<br>
+    ${r.via?'Przez: '+esc(r.via)+'<br>':''}<small>${esc(r.driver)} • ${esc(r.car)} ${esc(r.plate)}<br>${esc(r.note)}</small><br>Wolne: ${left(r)}/${esc(r.seats)}`;
+  $('list').innerHTML=list.map(r=>{
+    const b=asPass.find(x=>x.rideId===r.id);
+    const btn=r.uid===uid?'':b&&b.status!=='cancelled'?`<p>${STATUS[b.status]||''}</p>`
+      :`<button data-a="book" data-id="${esc(r.id)}" ${left(r)?'':'disabled'}>${left(r)?'Zgłoś się':'Brak miejsc'}</button>`;
+    return `<div class="card">${info(r)}${btn}</div>`;
+  }).join('')||'<div class="card">Brak przejazdów.</div>';
+
+  const btn=(a,id,label,cls='')=>`<button class="${cls}" data-a="${a}" data-id="${esc(id)}">${label}</button>`;
+  $('my').innerHTML='<h3>Jadę jako pasażer</h3>'+(asPass.filter(b=>b.status!=='cancelled').map(b=>
+    `<div class="card">${esc(b.label)}<br>${STATUS[b.status]||''}<br>${b.status==='accepted'?tel(b.driverPhone):''}${btn('cancel',b.id,'Anuluj','r')}</div>`).join('')||'<small>Brak zgłoszeń.</small>')
+  +'<h3>Moje przejazdy (kierowca)</h3>'+(rides.filter(r=>r.uid===uid).map(r=>
+    `<div class="card">${info(r)}${future(r)?'':' • zakończony'}`+asDriver.filter(b=>b.rideId===r.id&&b.status!=='cancelled').map(b=>
+      `<hr>${esc(b.name)} ${tel(b.phone)} ${STATUS[b.status]||''}${b.status!=='accepted'?btn('accept',b.id,'Akceptuj','g'):''}${b.status!=='rejected'?btn('reject',b.id,'Odrzuć','r'):''}`).join('')
+    +`<hr>${btn('edit',r.id,'Edytuj')}${btn('del',r.id,'Usuń przejazd','r')}</div>`).join('')||'<small>Brak przejazdów.</small>');
+}
+
+// Tylko kierowca zapisuje liczbę zajętych miejsc
+function syncSeats(){
+  rides.filter(r=>r.uid===uid).forEach(r=>{
+    const n=asDriver.filter(b=>b.rideId===r.id&&b.status==='accepted').length;
+    if(n!==(r.taken||0)) updateDoc(doc(db,'rides',r.id),{taken:n}).catch(fail);
+  });
+}
+
+const actions={
+  async book(id){
+    if(needProfile())return;
+    const r=rides.find(x=>x.id===id), bid=id+'_'+uid, ref=doc(db,'bookings',bid);
+    if(asPass.some(b=>b.id===bid)) await updateDoc(ref,{status:'pending'});
+    else await setDoc(ref,{rideId:id,passengerUid:uid,driverUid:r.uid,name:me.nick,phone:me.phone,status:'pending',label:`${r.from} → ${r.to}, ${r.date} ${r.time} (${r.driver})`});
+    toast('Zgłoszenie wysłane.');
+  },
+  cancel:id=>updateDoc(doc(db,'bookings',id),{status:'cancelled'}),
+  async accept(id){
+    const b=asDriver.find(x=>x.id===id), r=rides.find(x=>x.id===b.rideId);
+    if(!left(r)) return toast('Brak wolnych miejsc.');
+    await updateDoc(doc(db,'bookings',id),{status:'accepted',driverPhone:me.phone});
+  },
+  reject:id=>updateDoc(doc(db,'bookings',id),{status:'rejected'}),
+  edit(id){
+    const r=rides.find(x=>x.id===id); editId=id;
+    ['from','to','via','date','time','shift','car','plate','seats','cost','note'].forEach(k=>f[k].value=r[k]??'');
+    tab('offer');
+  },
+  async del(id){
+    if(!confirm('Usunąć przejazd?'))return;
+    const batch=writeBatch(db);
+    asDriver.filter(b=>b.rideId===id).forEach(b=>batch.delete(doc(db,'bookings',b.id)));
+    batch.delete(doc(db,'rides',id));
+    await batch.commit();
+  }
+};
+
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button'); if(!b)return;
+  if(b.dataset.tab){ if(b.dataset.tab==='offer'){editId=null;form.reset();f.to.value="KWB Bełchatów – Pole Szczerców";} tab(b.dataset.tab); }
+  if(b.dataset.a) Promise.resolve(actions[b.dataset.a](b.dataset.id)).catch(fail);
+});
+['fFrom','fTo','fShift'].forEach(i=>$(i).onchange=render);
+
+form.onsubmit=async e=>{
+  e.preventDefault();
+  if(!uid||needProfile())return;
+  const d=Object.fromEntries(new FormData(form));
+  d.seats=+d.seats; d.cost=+d.cost; d.plate=d.plate.toUpperCase();
+  if(d.from===d.to) return toast('Start i cel muszą być różne.');
+  if(!future(d)) return toast('Ta godzina już minęła.');
+  try{
+    const ref=editId?doc(db,'rides',editId):doc(collection(db,'rides'));
+    await setDoc(ref,{...d,uid,driver:me.nick},{merge:true});
+    editId=null; form.reset(); tab('find'); toast('Zapisano.');
+  }catch(err){fail(err);}
+};
+
+$('meForm').onsubmit=async e=>{
+  e.preventDefault();
+  if(!uid)return toast('Trwa łączenie…');
+  const d=Object.fromEntries(new FormData(e.target));
+  try{await setDoc(doc(db,'users',uid),d); me=d; toast('Profil zapisany.'); tab('find');}catch(err){fail(err);}
+};
+
+const list=s=>s.docs.map(d=>({...d.data(),id:d.id}));
+let started=false;
+onAuthStateChanged(auth,async user=>{
+  if(!user) return signInAnonymously(auth).catch(fail);
+  if(started) return; started=true; uid=user.uid;
+  try{
+    me=(await getDoc(doc(db,'users',uid))).data();
+    if(me){$('meForm').elements.nick.value=me.nick;$('meForm').elements.phone.value=me.phone;}
+  }catch(e){fail(e);}
+  onSnapshot(collection(db,'rides'),s=>{rides=list(s).filter(r=>r.uid);render();},fail);
+  onSnapshot(query(collection(db,'bookings'),where('passengerUid','==',uid)),s=>{asPass=list(s);render();},fail);
+  onSnapshot(query(collection(db,'bookings'),where('driverUid','==',uid)),s=>{
+    if(s.docChanges().some(c=>c.type==='added'&&c.doc.data().status==='pending')) toast('Masz zgłoszenie od pasażera (zakładka Moje).');
+    asDriver=list(s);render();syncSeats();
+  },fail);
+});
+setInterval(render,60000);
+render();
+</script>
+</body>
+</html>
